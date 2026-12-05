@@ -64,6 +64,55 @@ native tests only. **Run this on Linux before calling gate 4 fully green:**
   invariant's name. Default 0 (off) so long bot runs stay fast; tests set it (1 for a 40k-command
   run, 500 for a 400k-command run with auctions and halts).
 
+## Auction and circuit-breaker decisions (gate 5)
+
+- **Sessions per symbol:** `Open`, `Auction` (pre-open or closing call auction), `Halted`,
+  `Closed`. `beginAuction(sym)` works from Open or Closed; `endAuction(sym, closeAfter)` uncrosses
+  and goes to Open (or Closed). Closed rejects new orders and modifies (`MarketClosed`); cancels
+  still work and resting orders persist to the next session. `ExchangeConfig::startInAuction`
+  puts every symbol in a pre-open auction at start.
+- **Clearing price tie-breaks:** max volume -> min |imbalance| (spec) -> **lowest price**
+  (spec does not say; real venues use a reference price; lowest is simple and deterministic).
+- **Breaker:** per symbol, min/max of trade prices over the last 5 simulated minutes (window
+  inclusive: a trade exactly 300 s old still counts) via two monotonic deques; trips when
+  `(max - min) * 10000 > 500 * min`, i.e. strictly more than 5% of the window minimum (so 5.00%
+  does not trip). Auction prints feed the window too.
+- **What "halt" does:** the trade that crosses the limit still happens and the current command
+  finishes matching (one command = one atomic event), but no further stops trigger (the book's
+  `requestHalt()`); stops already popped in that batch go back into their heap. The symbol then
+  enters `Halted` = call-auction collection for 60 simulated seconds: limit orders rest without
+  matching, cancels/modifies work, market/IOC/FOK are rejected with `Halted`. The spec says
+  "reject new matching", which this satisfies while letting the reopening auction collect
+  interest. When `advanceTime` passes the halt end, the reopening auction uncrosses at exactly
+  the halt-end timestamp, the symbol reopens, and pending stops are evaluated against the
+  clearing price.
+- **Breaker window resets at reopening**, otherwise the pre-halt prices would re-trip it on the
+  first post-halt trade. Documented choice.
+- **Auction implementation location:** clearing-price search (`indicativeUncross`, Fenwick
+  suffix/prefix sums, O(K log P)) and execution live in `engine/book/order_book.hpp` because they
+  need book internals; session control lives in `engine/market/exchange.cpp`. There is no
+  separate `engine/market/auction.*` file.
+
+## Extra checks run by hand (not in verify.sh)
+
+- UBSan (trap mode) + `_GLIBCXX_ASSERTIONS` build of the whole test suite: all tests pass.
+  `cmake -S . -B build/ubsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fsanitize-trap=all -D_GLIBCXX_ASSERTIONS"`
+- Mutation checks: breaking iceberg re-queueing or the auction tie-break in the engine makes the
+  differential test fail within a few hundred / tens of thousands of events.
+
+## Seams left for later phases
+
+- `Exchange` (`engine/market/exchange.hpp`) is the facade for bots, scenarios, WASM bindings and
+  the UI: submit/cancel/modify/advanceTime/beginAuction/endAuction/apply, queries for books,
+  accounts, status, breaker, the event log (+hash) and the command log.
+- `OrderBookT<Levels, Trace>`: the price-level container is a template parameter (default
+  `RbTree<RbLevel>`); a skip list / flat array must provide find/insert/erase/min/max/next/prev/
+  size/checkProperties over a node type deriving from `PriceLevel`.
+- `Trace` hook (`engine/ds/trace.hpp`, default `NoTrace`, compiled out with `if constexpr`):
+  RB rotations/recolours, Fenwick indices touched and heap swaps already call it.
+- Book events (`BookEvent`) carry everything a time-travel structure needs (price, qty, side per
+  change); the exchange's `onEvent` is the single place to hook analytics into.
+
 ## Invariant checking strategy
 
 `OrderBook::checkInvariants()` checks the section-8 book invariants in O(P + N): RB properties
