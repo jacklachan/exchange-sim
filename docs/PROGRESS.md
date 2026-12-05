@@ -22,6 +22,48 @@ Build log against SPEC.pdf section 7. A gate is green only when `./verify.sh` pa
 - **Web shell** is hand-written (package.json, vite.config.ts, tsconfig.json, index.html,
   src/main.tsx): React 19 + TypeScript + Vite 7. `SKIP_WEB=1 ./verify.sh` skips the npm step.
 
+## ThreadSanitizer (gate 4) - NOT RUN on this machine
+
+The gate asks for the two-thread ring-buffer stress test to pass under ThreadSanitizer. TSan is
+not available with MinGW-w64 GCC on Windows, so here the stress tests (20M `uint64` items and
+2M 56-byte `Command` payloads through a real producer/consumer thread pair, checking order,
+count and payload integrity; plus the ThreadedGateway log-equality test) run as normal
+native tests only. **Run this on Linux before calling gate 4 fully green:**
+
+    cmake -S . -B build/tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DES_TSAN=ON
+    cmake --build build/tsan -j && ./build/tsan/es_tests "SPSC ring" && ./build/tsan/es_tests "threaded gateway"
+
+## Exchange layer decisions
+
+- **Gateway order:** validation (`engine/market/gateway.hpp`: account, symbol, qty range, tick
+  range, type/TIF/peak combinations, prices must be 0 where unused) -> market status (Closed:
+  `MarketClosed`; Halted + market/IOC/FOK: `Halted`; Auction + market/IOC/FOK:
+  `NotImmediateInAuction`) -> margin -> order id assigned -> book. Rejected requests get no id
+  (log record has id 0).
+- **Margin (no short selling):** buy limit / stop-limit reserve `qty x limit`. Market buy reserves
+  `qty x buySweepPrice(qty)`: the first tick where *visible* ask depth reaches qty (Fenwick
+  descent), or the highest ask if the book is too thin. All fills are provably at or below that
+  price (hidden iceberg size only makes the sweep shallower), and the exchange asserts it on every
+  trade. **Stop-market buys** reserve at trigger time (the price is unknown before); if buying
+  power is short then, the triggered order is rejected with `InsufficientCash` (book callback
+  `onTrigger`). Sells reserve shares. Reservations are released on fill (`qty x reserved price`),
+  cancel, expiry and reject; a buy pays the trade price, so it can only get cheaper than reserved.
+- **Modify** re-checks margin for the new price/qty and rejects without touching the order if it
+  does not fit. Only the owner may cancel/modify (`NotOwner`).
+- **Cash unit:** integer tick units (price ticks x shares). No floating point anywhere.
+- **Event log record (56 bytes, `engine/market/event_log.hpp`):** `seq, timeNs, id, otherId (u64);
+  account, symbol (u32); price (i32), qty (u32), aux (i32); kind, side, reason, type (u8)`.
+  Trade: id = buy order, otherId = sell order, account = buyer, aux = seller. Accepted: aux = stop
+  price, otherId = iceberg peak, type = orderType | tif<<4. Status: aux = new SymbolStatus.
+  AccountOpened: id = cash, otherId = shares per symbol. Hash = FNV-1a 64 over the raw records.
+- **Command log:** every public call is one 56-byte `Command`; `replay(Session)` re-applies them.
+  Sessions save/load as a small binary file (`engine/market/replay.hpp`).
+- **Invariant checking in the exchange:** `ExchangeConfig::invariantEvery = N` runs the full
+  `checkInvariants()` (every book + cash/share conservation + reservations == open orders + no
+  negative/short positions) after every N commands in `ES_INVARIANTS` builds and aborts with the
+  invariant's name. Default 0 (off) so long bot runs stay fast; tests set it (1 for a 40k-command
+  run, 500 for a 400k-command run with auctions and halts).
+
 ## Invariant checking strategy
 
 `OrderBook::checkInvariants()` checks the section-8 book invariants in O(P + N): RB properties
