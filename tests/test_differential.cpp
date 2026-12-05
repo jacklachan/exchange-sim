@@ -11,6 +11,7 @@ TEST_CASE("differential: 1M events, limit/market/cancel/modify (gate 2)") {
     DiffStats s = runDiff(2024, 1'000'000, 1000, cfg);
     printStats(s);
     CHECK_EQ(s.mismatches, 0);
+    CHECK(s.kinds[(int)EvKind::Modified] > 10000 && s.cancelled > 10000);
     CHECK(s.kinds[(int)EvKind::Trade] > 100000);
     CHECK(s.types[(int)OrderType::Market] > 0 && s.cancels > 0 && s.modifies > 0);
 }

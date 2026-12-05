@@ -37,6 +37,17 @@ differential runs check the book every 1,000 events (events themselves are compa
 Fenwick, stop-heap, iceberg and auction code paths (one file); they were only gated (oracle tests
 for Fenwick/heap, all-type differential) at gate 3, and the exchange-level auction/breaker at gate 5.
 
+## Differential coverage
+
+`engine/sim/order_stream.hpp` produces limit (incl. icebergs), market (incl. market-FOK), IOC,
+FOK, stop, stop-limit, cancel, modify (keep-price and new-price) and occasional call auctions
+(begin -> 20-400 commands -> uncross). Prices are half passive / half marketable around a slowly
+drifting mid. Cancel/modify targets are drawn from recent restable ids, an older reservoir, and
+ids that never existed, so the unknown-order path is covered too. The gate-3 test asserts
+minimum counts for every order type, refills, triggers, FOK rejects, auction trades and
+auction-mode rejects, so a generator change cannot silently drop coverage. Mutation sanity check
+done by hand: breaking iceberg re-queueing or the auction tie-break makes the differential fail.
+
 ## Book semantics (implemented identically by `reference/` and `engine/book/`)
 
 These resolve points the spec leaves open. The differential test enforces that both books agree.

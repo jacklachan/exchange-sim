@@ -17,7 +17,7 @@ struct DiffStats {
     std::array<long, 16> kinds{};     // per EvKind
     std::array<long, 4> types{};      // per OrderType submitted
     long ioc = 0, fok = 0, icebergs = 0, fokRejects = 0, auctionRejects = 0, uncrossTrades = 0;
-    long cancels = 0, modifies = 0, mismatches = 0;
+    long cancels = 0, modifies = 0, cancelled = 0, mismatches = 0;
 };
 
 inline int32_t refPrice(const ref::ReferenceBook& r, uint64_t id) {
@@ -70,6 +70,7 @@ inline DiffStats runDiff(uint64_t seed, long events, long fullCheckEvery, Stream
             st.fokRejects += e.kind == EvKind::Rejected && e.reason == Reason::FokUnfillable;
             st.auctionRejects += e.kind == EvKind::Rejected && e.reason == Reason::NotImmediateInAuction;
             st.uncrossTrades += e.kind == EvKind::Trade && e.side == Side::None;
+            st.cancelled += e.kind == EvKind::Done && e.reason == Reason::Cancelled;
         }
         re.ev.clear();
         rr.ev.clear();
@@ -93,10 +94,10 @@ inline DiffStats runDiff(uint64_t seed, long events, long fullCheckEvery, Stream
 
 inline void printStats(const DiffStats& s) {
     std::printf("    trades=%ld rested=%ld done=%ld refills=%ld triggered=%ld modified=%ld uncross=%ld auctionTrades=%ld "
-                "fokRejects=%ld auctionRejects=%ld\n",
+                "fokRejects=%ld auctionRejects=%ld cancelled=%ld\n",
                 s.kinds[(int)EvKind::Trade], s.kinds[(int)EvKind::Rested], s.kinds[(int)EvKind::Done],
                 s.kinds[(int)EvKind::Refill], s.kinds[(int)EvKind::Triggered], s.kinds[(int)EvKind::Modified],
-                s.kinds[(int)EvKind::Uncross], s.uncrossTrades, s.fokRejects, s.auctionRejects);
+                s.kinds[(int)EvKind::Uncross], s.uncrossTrades, s.fokRejects, s.auctionRejects, s.cancelled);
 }
 
 }  // namespace th

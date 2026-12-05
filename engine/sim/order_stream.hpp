@@ -55,7 +55,7 @@ public:
         s.account = rng_.below(8);
         s.side = rng_.chance(50) ? Side::Buy : Side::Sell;
         s.qty = qty();
-        s.price = price();
+        s.price = limitPrice(s.side);
         uint32_t t = (uint32_t)rng_.below(100);
         if (!cfg_.advancedTypes) {
             if (t < 15) { s.type = OrderType::Market; s.price = 0; }
@@ -76,7 +76,8 @@ public:
         } else if (t < 54 && s.qty > 1) {
             s.peak = (uint32_t)rng_.range(1, s.qty - 1);  // iceberg
         }
-        remember(s.id);
+        // Only orders that can rest are worth targeting with cancel/modify later.
+        if (s.type != OrderType::Market && s.tif == Tif::Gtc) remember(s.id);
         return c;
     }
 
@@ -84,26 +85,36 @@ public:
 
 private:
     int32_t price() { return std::clamp<int32_t>(mid_ + (int32_t)rng_.range(-cfg_.spread, cfg_.spread), 1, cfg_.maxTicks); }
+    // Half passive, half marketable around the mid, so a book builds and trades happen.
+    int32_t limitPrice(Side s) {
+        int32_t off = (int32_t)rng_.range(-cfg_.spread / 2, cfg_.spread / 2);
+        return std::clamp<int32_t>(s == Side::Buy ? mid_ - off : mid_ + off, 1, cfg_.maxTicks);
+    }
     uint32_t qty() { return (uint32_t)rng_.range(1, cfg_.maxQty); }
     int32_t stopPrice(Side s) {
         int32_t d = (int32_t)rng_.range(0, cfg_.spread);
         return std::clamp<int32_t>(s == Side::Buy ? mid_ + d : mid_ - d, 1, cfg_.maxTicks);
     }
-    // Mostly recent ids (likely alive), sometimes an id that never existed.
+    // Mostly one of the last 64 restable ids (likely alive), some from a reservoir of older ids
+    // (so old orders get cancelled too), sometimes an id that never existed.
     uint64_t pickId() {
         if (rng_.below(50) == 0) return nextId_ + 1000;
-        return recent_[rng_.below(recent_.size())];
+        if (rng_.chance(70)) return recent_[rng_.below(recent_.size())];
+        return pool_[rng_.below(pool_.size())];
     }
     void remember(uint64_t id) {
-        if (recent_.size() < 256) recent_.push_back(id);
-        else recent_[rng_.below(recent_.size())] = id;
+        if (recent_.size() < 64) recent_.push_back(id);
+        else recent_[recentPos_++ % 64] = id;  // FIFO window
+        if (pool_.size() < 1024) pool_.push_back(id);
+        else pool_[rng_.below(pool_.size())] = id;
     }
 
     Rng rng_;
     StreamConfig cfg_;
     int32_t mid_;
     uint64_t nextId_ = 1;
-    std::vector<uint64_t> recent_;
+    std::vector<uint64_t> recent_, pool_;
+    size_t recentPos_ = 0;
     bool inAuction_ = false;
     int auctionLeft_ = 0;
 };
