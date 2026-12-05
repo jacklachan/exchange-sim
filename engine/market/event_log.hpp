@@ -23,8 +23,8 @@ struct LogEvent {
     uint32_t symbol;
     int32_t price;      // ticks
     uint32_t qty;
-    int32_t aux;        // kind-specific: seller account (Trade), stop price (Accepted),
-                        // new status (Status), cash/1 (AccountOpened is in qty/aux, see exchange)
+    int32_t aux;        // kind-specific: seller account (Trade), stop price (Accepted/Rejected),
+                        // new SymbolStatus (Status). AccountOpened: id = cash, otherId = shares.
     uint8_t kind;       // EvKind
     uint8_t side;       // Side (aggressor side for trades)
     uint8_t reason;     // Reason
