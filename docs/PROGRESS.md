@@ -8,6 +8,11 @@ Build log against SPEC.pdf section 7. A gate is green only when `./verify.sh` pa
 |------|-------|--------|
 | 0 | Scaffold: CMake, in-repo test framework, verify.sh with container ban, Vite shell | green |
 | 1 | Event format, brute-force reference book, seeded RNG + order-stream generator; golden 5.1/5.2/5.5 on the reference | green |
+| 2 | RB tree, intrusive list, hash map, object pool; limit/market/cancel/modify; 1M differential | green |
+| 3 | Fenwick depth, IOC/FOK, iceberg, stops; all-type differential; stop-cascade golden | green |
+| 4 | Multi-symbol exchange, gateway, SPSC ring, margin, event log + replay | green (TSan not run, see below) |
+| 5 | Call auctions + circuit breakers | green |
+| 6 | Segment tree, indexed heap, order-statistic tree, persistent segment tree, skip list, flat levels; time travel; trace recording | green |
 
 ## Deviations and decisions
 
@@ -177,3 +182,53 @@ These resolve points the spec leaves open. The differential test enforces that b
 - **Events per order** are emitted in this order: trade, then the passive order's `Done/Filled` or
   `Refill`, ...; finally the aggressor's `Done/Filled`, `Done/Expired` or `Rested`.
 - **No self-trade prevention** (an account may trade with itself; cash/shares net to zero).
+
+## Gate 6: analytics structures, time travel, alternative level containers
+
+New files: `engine/ds/{segment_tree, indexed_heap, order_stat_tree, persistent_segtree, skip_list,
+flat_levels}.hpp`, `engine/sim/time_travel.hpp`. Tests: `tests/test_oracles_phase6.cpp` (1M random
+ops per structure against a brute-force version), `tests/test_time_travel.cpp`.
+
+- **Segment tree** (`SegmentTree<Candle>`): iterative bottom-up, grows by doubling. The candle
+  merge is associative but not commutative (open from the left part, close from the right), so the
+  query keeps separate left/right accumulators. Buckets with no trades are the identity element.
+- **Indexed heap**: binary heap + `pos[item]`, key update O(log n). Ties break on the smaller item
+  id (deterministic). `topK(k)` walks the heap best-first without modifying it (O(k^2), k small).
+- **Order-statistic tree**: separate index-based RB tree (node = id + 1, nil = 0) with subtree
+  sizes, keyed by (score desc, id asc). Not a reuse of `rb_tree.hpp`, which is intrusive and keyed
+  by `priceTicks`; the case analysis is the same CLRS code.
+- **Persistent segment tree**: node 0 is the shared all-zero tree; an update copies exactly
+  log2(P)+1 nodes (the oracle checks the count). `levels()` skips zero subtrees, so listing the best
+  k levels is O(k log P). Assumes non-negative values (depths).
+- **Time travel** (`TimeTravel`, an `Exchange` `DepthObserver`). The book now reports every change
+  of *visible* depth through `BookListener::onDepth` (one funnel, `addVisible`), the exchange
+  stamps it with `log().size()` (= the event that describes the change, or the event right after a
+  fill's Trade) and the store path-copies a new version. Per symbol a sorted array of
+  `(seq, bidRoot, askRoot)`; changes with the same stamp share one version.
+  *Deviation:* the spec's "array seq -> root" is a per-symbol array searched by binary search
+  (O(log V)) rather than one slot per global seq (6x less memory, the log is shared by 6 books).
+  *Gate test:* positions are command boundaries (seq = last event of a command), because replay
+  can only stop between commands. 1,000 random boundaries over a 150k-step random session with
+  auctions and halts: every level of both sides of all 3 books equals the replayed book.
+  *Memory guard:* past `nodeBudget` nodes (default 4M = 64 MB) history is cut: each symbol
+  restarts from one version with its current depth and `oldestSeq()` moves forward; earlier
+  positions return false and the `Simulation` answers them by replaying the command log. Tested
+  with a small budget (exact after the cut, refuses before it).
+- **Skip list / flat array + bitset** price levels implement the same seam as `RbTree`
+  (`find/insert/erase/min/max/next/prev/size/height/checkProperties`). Node types `SkipLevel`,
+  `FlatLevel` sit next to `RbLevel` in `order_book.hpp`. The skip list's coin flips use a private
+  fixed-seed `Rng` (shape never affects output). The flat array grows on demand, so it needs no
+  constructor argument. `DefaultLevels` is chosen by `ES_LEVELS_SKIPLIST` / `ES_LEVELS_FLAT`;
+  CMake builds `es_tests_skiplist` and `es_tests_flat` (the three differential test cases, 1M +
+  200k + 20x20k events against the reference) and verify.sh runs both.
+- **Trace recording**: `RecordingTrace` (in `trace.hpp`) appends 12-byte `TraceRecord {op,
+  structure, symbol, a, b}` to the global `gTraceSink` while it is non-null. RB rotations and
+  recolours (also the two recolours CLRS writes directly: the spliced successor taking z's colour
+  and the final `x->red = false`), Fenwick indices touched (add, prefix, lowerBound descent) and
+  stop-heap swaps are recorded. The book tags each structure with its symbol and role
+  (`setTraceSymbol`, called by the Exchange). `ES_TRACE` makes the Exchange's default book traced
+  (for the inspector build); default builds use `NoTrace` and compile every hook away. A test
+  checks the records of a known insert sequence / FOK / stop push and that tracing never changes
+  the book's events.
+- Mutation checks done by hand: removing a size fix in the order-statistic rotation, or folding
+  versions with neighbouring stamps in time travel, makes the respective gate test fail.

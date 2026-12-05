@@ -21,6 +21,7 @@ public:
     }
 
     int size() const { return n_; }
+    Trace& tracer() { return trace_; }
 
     void add(int i, int64_t delta) {
         for (; i <= n_; i += i & -i) {

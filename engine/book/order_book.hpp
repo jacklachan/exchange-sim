@@ -23,7 +23,9 @@
 #include "engine/ds/heap.hpp"
 #include "engine/ds/intrusive_list.hpp"
 #include "engine/ds/object_pool.hpp"
+#include "engine/ds/flat_levels.hpp"
 #include "engine/ds/rb_tree.hpp"
+#include "engine/ds/skip_list.hpp"
 #include "engine/ds/trace.hpp"
 
 namespace es {
@@ -54,6 +56,12 @@ struct RbLevel : PriceLevel {    // a price level that is also a red-black tree 
     RbLevel *left, *right, *parent;
     bool red;
 };
+struct SkipLevel : PriceLevel {  // ... or a skip-list node
+    SkipLevel* fwd[kSkipMaxLevel];
+    SkipLevel* back;
+    int height;
+};
+struct FlatLevel : PriceLevel {};  // ... or a slot of the flat array
 
 struct AuctionResult {
     int32_t price = 0;           // 0 when nothing crosses
@@ -118,7 +126,7 @@ public:
             o->visibleQty = newVis;
             o->qty = qty;
             L->totalQty -= dVis;
-            vis(o->side).add(price, -(int64_t)dVis);
+            addVisible(o->side, price, -(int64_t)dVis);
             tot(o->side).add(price, -(int64_t)dQty);
             emit(EvKind::Modified, o->side, Reason::None, id, price, qty);
             return true;
@@ -179,6 +187,25 @@ public:
     }
 
     // ---- queries --------------------------------------------------------------------------
+    // Tag every traced structure with this symbol (RecordingTrace builds; no-op otherwise).
+    void setTraceSymbol(uint32_t sym) {
+        if constexpr (Trace::enabled) {
+            auto tag = [sym](auto& t, TraceStruct st) { t.symbol = (uint16_t)sym; t.structure = (uint8_t)st; };
+            tag(visBid_.tracer(), TraceStruct::BidVisible);
+            tag(visAsk_.tracer(), TraceStruct::AskVisible);
+            tag(totBid_.tracer(), TraceStruct::BidTotal);
+            tag(totAsk_.tracer(), TraceStruct::AskTotal);
+            tag(buyStops_.tracer(), TraceStruct::BuyStops);
+            tag(sellStops_.tracer(), TraceStruct::SellStops);
+            if constexpr (requires { bids_.tracer().structure; }) {
+                tag(bids_.tracer(), TraceStruct::BidTree);
+                tag(asks_.tracer(), TraceStruct::AskTree);
+            }
+        } else {
+            (void)sym;
+        }
+    }
+
     int32_t maxTicks() const { return maxTicks_; }
     bool inAuction() const { return auction_; }
     bool hasLastPrice() const { return hasLast_; }
@@ -275,6 +302,11 @@ private:
 
     Levels& side(Side s) { return s == Side::Buy ? bids_ : asks_; }
     Fenwick<Trace>& vis(Side s) { return s == Side::Buy ? visBid_ : visAsk_; }
+    // Every change of visible depth goes through here, so listeners (time travel) see them all.
+    void addVisible(Side s, int32_t px, int64_t d) {
+        vis(s).add(px, d);
+        l_->onDepth(s, px, d);
+    }
     Fenwick<Trace>& tot(Side s) { return s == Side::Buy ? totBid_ : totAsk_; }
     struct StopHeapRef {    // tiny adaptor so push/remove read the same for both heaps
         BuyHeap* b; SellHeap* s;
@@ -339,7 +371,7 @@ private:
         r->qty -= f;
         r->visibleQty -= f;
         L->totalQty -= f;
-        vis(r->side).add(px, -(int64_t)f);
+        addVisible(r->side, px, -(int64_t)f);
         tot(r->side).add(px, -(int64_t)f);
         if (r->qty == 0) {
             L->orders.remove(r);
@@ -354,7 +386,7 @@ private:
             L->orders.remove(r);
             L->orders.pushBack(r);
             L->totalQty += r->visibleQty;
-            vis(r->side).add(px, r->visibleQty);
+            addVisible(r->side, px, r->visibleQty);
             emit(EvKind::Refill, r->side, Reason::None, r->id, px, r->visibleQty);
         }
     }
@@ -371,7 +403,7 @@ private:
         L->orders.pushBack(o);
         o->level = L;
         L->totalQty += o->visibleQty;
-        vis(o->side).add(o->priceTicks, o->visibleQty);
+        addVisible(o->side, o->priceTicks, o->visibleQty);
         tot(o->side).add(o->priceTicks, o->qty);
         byId_.insert(o->id, o);
     }
@@ -380,7 +412,7 @@ private:
         Node* L = static_cast<Node*>(o->level);
         L->orders.remove(o);
         L->totalQty -= o->visibleQty;
-        vis(o->side).add(o->priceTicks, -(int64_t)o->visibleQty);
+        addVisible(o->side, o->priceTicks, -(int64_t)o->visibleQty);
         tot(o->side).add(o->priceTicks, -(int64_t)o->qty);
         o->level = nullptr;
         if (L->orders.empty()) eraseLevel(L, o->side);
@@ -433,6 +465,22 @@ private:
     bool hasLast_ = false, auction_ = false, haltRequested_ = false;
 };
 
-using OrderBook = OrderBookT<>;
+// Compile-time choices for the default book (used by the Exchange):
+//   ES_LEVELS_SKIPLIST / ES_LEVELS_FLAT swap the price-level container (test builds
+//   es_tests_skiplist / es_tests_flat run the differential tests with them);
+//   ES_TRACE turns on structure tracing (RecordingTrace) for the inspector build.
+#if defined(ES_TRACE)
+using BookTrace = RecordingTrace;
+#else
+using BookTrace = NoTrace;
+#endif
+#if defined(ES_LEVELS_SKIPLIST)
+using DefaultLevels = SkipList<SkipLevel>;
+#elif defined(ES_LEVELS_FLAT)
+using DefaultLevels = FlatLevels<FlatLevel>;
+#else
+using DefaultLevels = RbTree<RbLevel, BookTrace>;
+#endif
+using OrderBook = OrderBookT<DefaultLevels, BookTrace>;
 
 }  // namespace es

@@ -34,6 +34,14 @@ struct ExchangeConfig {
     uint32_t invariantEvery = 0;             // >0: full checkInvariants() after every N commands (ES_INVARIANTS builds)
 };
 
+// Receives every change of visible book depth (time travel). `seq` is the log position the
+// change belongs to: the event that describes it (Rested, Done, Modified, Refill), or for a fill
+// the event right after its Trade. At every command boundary the depth is exact.
+struct DepthObserver {
+    virtual ~DepthObserver() = default;
+    virtual void onDepth(uint32_t sym, Side side, int32_t price, int64_t delta, uint64_t seq) = 0;
+};
+
 struct SubmitResult {
     uint64_t orderId = 0;  // 0 when rejected at the gateway
     Reason reason = Reason::None;
@@ -68,6 +76,7 @@ public:
     const Account& account(uint32_t id) const { return accounts_[id]; }
     const EventLog& log() const { return log_; }
     const std::vector<Command>& commands() const { return commands_; }
+    void setDepthObserver(DepthObserver* o) { depthObs_ = o; }  // nullptr = off
 
     // Section 8 invariants for every book plus account conservation and reservations.
     // nullptr when all hold. O(symbols * P + orders + accounts * symbols).
@@ -88,6 +97,9 @@ private:
     };
 
     void onEvent(const BookEvent& e) override;
+    void onDepth(Side side, int32_t price, int64_t delta) override {
+        if (depthObs_) depthObs_->onDepth(cur_, side, price, delta, log_.size());
+    }
     Reason onTrigger(uint64_t id, Side side, OrderType type, uint32_t qty) override;
 
     void record(const Command& c);
@@ -110,6 +122,7 @@ private:
     uint32_t cur_ = 0;                // symbol whose book is currently calling us back
     int64_t totalCash_ = 0;           // conservation targets
     std::vector<int64_t> totalShares_;
+    DepthObserver* depthObs_ = nullptr;
 };
 
 }  // namespace es

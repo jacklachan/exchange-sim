@@ -37,3 +37,16 @@ add_executable(es_tests ${ES_TEST_SOURCES})
 target_link_libraries(es_tests PRIVATE es_engine)
 find_package(Threads REQUIRED)
 target_link_libraries(es_tests PRIVATE Threads::Threads)
+
+# The book differential tests again with the alternative price-level containers swapped in at
+# compile time (engine/book/order_book.hpp: DefaultLevels). Header-only, so no engine library.
+foreach(variant SKIPLIST FLAT)
+  string(TOLOWER ${variant} v)
+  add_executable(es_tests_${v} tests/test_main.cpp tests/test_differential.cpp tests/test_differential_all_types.cpp)
+  target_include_directories(es_tests_${v} PRIVATE ${CMAKE_SOURCE_DIR})
+  target_compile_options(es_tests_${v} PRIVATE -Wall -Wextra)
+  target_compile_definitions(es_tests_${v} PRIVATE ES_LEVELS_${variant}=1)
+  if(ES_INVARIANTS)
+    target_compile_definitions(es_tests_${v} PRIVATE ES_INVARIANTS=1)
+  endif()
+endforeach()

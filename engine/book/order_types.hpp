@@ -81,6 +81,8 @@ struct BookEvent {
 struct BookListener {
     virtual ~BookListener() = default;
     virtual void onEvent(const BookEvent&) {}
+    // Visible depth at `price` on `side` changed by `delta` (feeds time travel).
+    virtual void onDepth(Side /*side*/, int32_t /*price*/, int64_t /*delta*/) {}
     // Called just before a stop is injected; a non-None reason rejects it (e.g. margin at trigger).
     virtual Reason onTrigger(uint64_t /*id*/, Side, OrderType /*after conversion*/, uint32_t /*qty*/) {
         return Reason::None;

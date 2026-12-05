@@ -18,6 +18,7 @@ public:
     size_t size() const { return a_.size(); }
     T* top() const { return a_.front(); }
     T* at(size_t i) const { return a_[i]; }
+    Trace& tracer() { return trace_; }
 
     void push(T* x) {
         a_.push_back(x);

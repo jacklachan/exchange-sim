@@ -7,6 +7,7 @@ Exchange::Exchange(const ExchangeConfig& cfg) : cfg_(cfg), totalShares_(cfg.symb
     for (uint32_t s = 0; s < cfg.symbols; ++s) {
         syms_.push_back(SymbolState{std::make_unique<OrderBook>(cfg.maxTicks, static_cast<BookListener*>(this)),
                                     CircuitBreaker(cfg.breakerWindowNs, cfg.breakerBps)});
+        syms_[s].book->setTraceSymbol(s);
         if (cfg.startInAuction) {
             syms_[s].status = SymbolStatus::Auction;
             syms_[s].book->beginAuction();

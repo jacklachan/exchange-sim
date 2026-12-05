@@ -96,7 +96,7 @@ public:
             transplant(z, y);
             y->left = z->left;
             y->left->parent = y;
-            y->red = z->red;
+            if (y->red != z->red) setRed(y, z->red);  // y inherits z's colour
         }
         if (!yWasRed) eraseFixup(x);  // removing a black node broke black heights
         --size_;
@@ -104,6 +104,7 @@ public:
     }
 
     int height() const { return heightOf(root_); }
+    Trace& tracer() { return trace_; }  // lets the owner tag a RecordingTrace
 
     // Full structural check: BST order, parent links, colours, black height, size, cached min/max.
     bool checkProperties() const {
@@ -239,7 +240,7 @@ private:
                 }
             }
         }
-        x->red = false;
+        if (x != nil() && x->red) setRed(x, false);
     }
 
     int heightOf(Node* n) const {

@@ -27,6 +27,10 @@ cmake --build "$BUILD_DIR" -j
 step "Unit / oracle / golden / differential / exchange tests"
 "$BUILD_DIR/es_tests"
 
+step "Book differential tests with skip-list and flat-array price levels (test builds)"
+"$BUILD_DIR/es_tests_skiplist" differential
+"$BUILD_DIR/es_tests_flat" differential
+
 if [[ "${SKIP_WEB:-0}" != "1" ]]; then
   step "Web app shell (npm install + build)"
   ( cd web && { [[ -d node_modules ]] || npm install --no-audit --no-fund; } && npm run build )
