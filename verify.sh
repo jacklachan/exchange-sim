@@ -30,6 +30,9 @@ step "Unit / oracle / golden / differential / exchange tests"
 step "Engine variants: skip-list levels, flat-array levels, tracing on (differential + scenario hashes)"
 for v in skiplist flat trace; do echo "--- es_tests_$v"; "$BUILD_DIR/es_tests_$v" | grep -vF "[ OK ]"; done
 
+step "Benchmark harness smoke run (1/1000 size; the real run is bench/run.sh)"
+"$BUILD_DIR/bench/es_bench" --smoke 2>/dev/null && "$BUILD_DIR/bench/es_bench_nopool" --smoke 2>/dev/null && echo "ok"
+
 if [[ "${SKIP_WEB:-0}" != "1" ]]; then
   step "Web app shell (npm install + build)"
   ( cd web && { [[ -d node_modules ]] || npm install --no-audit --no-fund; } && npm run build )

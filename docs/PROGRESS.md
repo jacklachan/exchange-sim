@@ -14,6 +14,9 @@ Build log against SPEC.pdf section 7. A gate is green only when `./verify.sh` pa
 | 5 | Call auctions + circuit breakers | green |
 | 6 | Segment tree, indexed heap, order-statistic tree, persistent segment tree, skip list, flat levels; time travel; trace recording | green |
 | 7 | Five bots, six scenario presets with golden hashes + feature checks; `Simulation` facade | green |
+| 8 | WebAssembly build, UI, inspector, presenter controls | in progress (separate agent) |
+| 9 | Native benchmarks -> `bench/results.json` (+ `web/public/bench/results.json`), plots in `bench/plots/` | green (results + plots generated; benchmark *view* belongs to the phase-8 UI) |
+| 10 (docs part) | `docs/structures/*.md` for all 14 structures, `docs/report.md`, `docs/demo-script.md`, `README.md` | written; `./demo.sh` gate still open (needs phase 8) |
 
 ## Deviations and decisions
 
@@ -318,7 +321,37 @@ plus `exchange()`, `accounts()`, `bots()`, `symbols()`, `scenarioName()`.
 
 ### Not done / left open
 
-- `docs/structures/<name>.md` walkthroughs for the phase-6 structures are not written (spec
-  section 7 asks for one per structure; scheduled with the gate-10 docs).
 - The memory guard's replay fallback is O(commands) per query (fine for a slider drag every few
   hundred ms on demo-length runs; checkpoints would bound it).
+
+## Gate 9: benchmarks
+
+New files: `bench/bench.cpp` (harness), `bench/CMakeLists.txt` (targets `es_bench` and
+`es_bench_nopool`), `bench/run.sh` (build + run + merge, ~80 s of benchmarking),
+`bench/make_results.py` (merges the raw JSON with `bench/notes.json`, writes
+`bench/results.json` and `web/public/bench/results.json`, draws `bench/plots/*.svg`; standard
+library only), `bench/notes.json` (one honest paragraph per workload/comparison).
+
+- **Workloads** (spec 9): uniform 4M, cancel-heavy 2M (80% cancels, from a 1.2M-order prefill
+  that drains), bursty 3M (quiet phases + multi-level market sweeps), wide book 3M (~9,000
+  levels per side). Each stream is generated once against an RB-tree book so every cancel
+  targets a live order, then replayed identically into each container. Prefill is untimed.
+- **Comparisons:** RB tree vs skip list vs flat array (one binary: the container is a template
+  parameter, no macro needed); object pool vs new/delete (new compile switch `ES_NO_POOL` in
+  `engine/ds/object_pool.hpp`, used only by `es_bench_nopool`); Fenwick FOK check vs walking the
+  levels (on the final uniform and wide books).
+- **Measurement:** rdtsc around every message (calibrated against `steady_clock`, which has only
+  100 ns resolution on Windows; the timer pair costs ~9 ns and is included), throughput from a
+  separate untimed pass, median of 3 rounds, pinned to the P-cores of the hybrid CPU at high
+  priority. Clocks are read only in `bench/`, never in `engine/`.
+- **perf stat is not available on Windows**, so cache misses were not counted; the notes explain
+  cache effects qualitatively and say so.
+- **Results** (Core Ultra 7 255H, g++ 16.1 -O3, M msgs/s RB / skip / flat): uniform 14.6 / 12.7 /
+  15.6; cancel-heavy 2.49 / 2.40 / 2.42; bursty 17.0 / 12.8 / 22.3; wide book 2.95 / 1.98 / 6.21.
+  Pool +33% (uniform), +49% (cancel-heavy). FOK on the wide book: Fenwick p99 29 ns vs level walk
+  p99 4.1 us. Full table and analysis: `docs/report.md` section 5. Run-to-run variation between
+  two full runs was up to ~15%.
+- verify.sh now builds the bench targets (they are part of the CMake project) and runs a
+  1/1000-size `--smoke` pass of both binaries; it does not run the full benchmark.
+- **Open:** the benchmark view in the UI (spec 6.1/6.6) is part of the phase-8 web work; it reads
+  `web/public/bench/results.json`.

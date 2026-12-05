@@ -26,6 +26,11 @@ public:
     ObjectPool(const ObjectPool&) = delete;
     ObjectPool& operator=(const ObjectPool&) = delete;
 
+#if defined(ES_NO_POOL)  // benchmark-only build (bench/es_bench_nopool): plain new/delete, to measure what the pool saves
+    template <class... Args>
+    T* alloc(Args&&... args) { ++live_; return new T(std::forward<Args>(args)...); }
+    void free(T* p) { --live_; delete p; }
+#else
     template <class... Args>
     T* alloc(Args&&... args) {
         if (!free_) grow();
@@ -42,6 +47,7 @@ public:
         free_ = s;
         --live_;
     }
+#endif
 
     size_t live() const { return live_; }
     size_t capacity() const { return chunks_.size() * ChunkSize; }

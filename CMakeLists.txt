@@ -53,3 +53,5 @@ foreach(variant LEVELS_SKIPLIST LEVELS_FLAT TRACE)
     target_compile_definitions(es_tests_${v} PRIVATE ES_INVARIANTS=1)
   endif()
 endforeach()
+
+add_subdirectory(bench)

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" font-family="sans-serif" font-size="12">
+<rect width="760" height="300" fill="white"/>
+<text x="380.0" y="18" text-anchor="middle" font-size="14" font-weight="bold">pool_uniform</text>
+<line x1="50" x2="450" y1="260.0" y2="260.0" stroke="#ddd"/>
+<text x="46" y="264.0" text-anchor="end">10</text>
+<line x1="50" x2="450" y1="150.0" y2="150.0" stroke="#ddd"/>
+<text x="46" y="154.0" text-anchor="end">100</text>
+<line x1="50" x2="450" y1="40.0" y2="40.0" stroke="#ddd"/>
+<text x="46" y="44.0" text-anchor="end">1000</text>
+<text x="12" y="150.0" transform="rotate(-90 12 150.0)" text-anchor="middle">latency, ns (log)</text>
+<rect x="75.0" y="169.3" width="45.0" height="90.7" fill="#4e79a7"><title>object_pool p50: 67 ns</title></rect>
+<rect x="125.0" y="114.9" width="45.0" height="145.1" fill="#f28e2b"><title>object_pool p99: 208 ns</title></rect>
+<rect x="175.0" y="80.3" width="45.0" height="179.7" fill="#e15759"><title>object_pool p999: 430 ns</title></rect>
+<text x="150.0" y="276" text-anchor="middle">object_pool</text>
+<rect x="275.0" y="155.3" width="45.0" height="104.7" fill="#4e79a7"><title>new_delete p50: 90 ns</title></rect>
+<rect x="325.0" y="104.3" width="45.0" height="155.7" fill="#f28e2b"><title>new_delete p99: 260 ns</title></rect>
+<rect x="375.0" y="80.7" width="45.0" height="179.3" fill="#e15759"><title>new_delete p999: 426 ns</title></rect>
+<text x="350.0" y="276" text-anchor="middle">new_delete</text>
+<rect x="50" y="286" width="10" height="10" fill="#4e79a7"/><text x="64" y="295">p50</text>
+<rect x="120" y="286" width="10" height="10" fill="#f28e2b"/><text x="134" y="295">p99</text>
+<rect x="190" y="286" width="10" height="10" fill="#e15759"/><text x="204" y="295">p99.9</text>
+<text x="630.0" y="34" text-anchor="middle">throughput, M msgs/s</text>
+<line x1="520" x2="740" y1="260" y2="260" stroke="#999"/>
+<rect x="536.5" y="68.7" width="77.0" height="191.3" fill="#59a14f"/>
+<text x="575.0" y="64.7" text-anchor="middle">14.57</text>
+<text x="575.0" y="276" text-anchor="middle" font-size="11">object_pool</text>
+<rect x="646.5" y="116.5" width="77.0" height="143.5" fill="#59a14f"/>
+<text x="685.0" y="112.5" text-anchor="middle">10.93</text>
+<text x="685.0" y="276" text-anchor="middle" font-size="11">new_delete</text>
+</svg>
