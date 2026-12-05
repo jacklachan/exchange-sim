@@ -13,6 +13,7 @@ Build log against SPEC.pdf section 7. A gate is green only when `./verify.sh` pa
 | 4 | Multi-symbol exchange, gateway, SPSC ring, margin, event log + replay | green (TSan not run, see below) |
 | 5 | Call auctions + circuit breakers | green |
 | 6 | Segment tree, indexed heap, order-statistic tree, persistent segment tree, skip list, flat levels; time travel; trace recording | green |
+| 7 | Five bots, six scenario presets with golden hashes + feature checks; `Simulation` facade | green |
 
 ## Deviations and decisions
 
@@ -220,7 +221,8 @@ ops per structure against a brute-force version), `tests/test_time_travel.cpp`.
   fixed-seed `Rng` (shape never affects output). The flat array grows on demand, so it needs no
   constructor argument. `DefaultLevels` is chosen by `ES_LEVELS_SKIPLIST` / `ES_LEVELS_FLAT`;
   CMake builds `es_tests_skiplist` and `es_tests_flat` (the three differential test cases, 1M +
-  200k + 20x20k events against the reference) and verify.sh runs both.
+  200k + 20x20k events against the reference; since gate 7 also the scenario golden hashes) and
+  verify.sh runs both.
 - **Trace recording**: `RecordingTrace` (in `trace.hpp`) appends 12-byte `TraceRecord {op,
   structure, symbol, a, b}` to the global `gTraceSink` while it is non-null. RB rotations and
   recolours (also the two recolours CLRS writes directly: the spliced successor taking z's colour
@@ -232,3 +234,91 @@ ops per structure against a brute-force version), `tests/test_time_travel.cpp`.
   the book's events.
 - Mutation checks done by hand: removing a size fix in the order-statistic rotation, or folding
   versions with neighbouring stamps in time travel, makes the respective gate test fail.
+
+## Gate 7: bots, scenario presets, Simulation facade
+
+New files: `engine/sim/bots.hpp`, `engine/sim/scenarios.cpp`, `engine/sim/simulation.{hpp,cpp}`;
+test `tests/test_scenarios.cpp`.
+
+- **Bots** (spec 5.9), one account each, submitting through `Exchange::submit/cancel` (same
+  validation, margin and command log as the human) with the Simulation's single seeded `Rng`.
+  Integer arithmetic only (no floats, no libm), so native and WASM produce the same bytes.
+  - Market maker: `levels` quotes per side around fair = last pulled 1/4 towards the reference
+    price, skewed against inventory (1 tick per 400 shares, max 10), cancels and replaces every
+    quote every ~100 ms. `quoteWar` mode: overbid/undercut the rival's best by a tick until the
+    spread is tight, then back off (cancel storm).
+  - Noise trader: Poisson arrivals approximated by 1 ms Bernoulli trials (geometric gaps, ~5/s),
+    random side/size, 20% market orders, limits within ~0.7% of an anchored price; keeps at most 8
+    resting orders (cancels the oldest).
+  - Momentum: 5- vs 20-sample moving-average crossover on 0.5 s samples; buys at market on an
+    up-cross and parks a sell stop 1.5% under; sells on a down-cross.
+  - Mean reversion: EMA (fixed point, alpha 1/16); a limit order towards it when the price is >1%
+    away; one working order.
+  - Whale: every 40-90 s, a 4,000-12,000 share iceberg (peak 300) 0.6% through the market on a
+    random symbol.
+  - *Tuning decision:* noise and market-maker prices are pulled towards each symbol's reference
+    price and noise offsets scale with price. Without that the prices random-walk and the 5%
+    breaker fired every few simulated minutes in "Normal day" (now: no halt in 15 simulated min).
+- **Scheduler / step granularity.** Bots sit in an `IndexedHeap` keyed by next wake time (ties: bot
+  index); scripted injections run before a bot due at the same instant. *Deviation:* `step()` is
+  one scheduled action (one bot wake or one injection), which can be several commands (a market
+  maker's wake = 6 cancels + 6 submits). Making a step exactly one command would need bots to
+  submit asynchronously and receive order ids later; the inspector can still step a single human
+  order. Every action is preceded by an `AdvanceTime` command, so the command log alone replays
+  the run (tested: replay is byte-identical, and stepping == running).
+- **Scenarios** (`makeScenario(id)`, each = seed + config + setup with scripted injections; account
+  0 is always the human "You", 2,000,000 tick-units of cash):
+  1. Opening bell (seed 101): `startInAuction`, all bots, `endAuction` on every symbol at 30 s.
+  2. Normal day (202): 6 stocks x (MM, 3 noise, momentum, mean reversion) + a roaming whale.
+  3. Flash crash (303): normal day + on ACME a 10-100 tick resting ladder at 0 s, 14 sell stops
+     1.2-5.1% down at 15 s, at 20 s a 30,000-share iceberg (peak 500) sell 1.5% down. It sweeps,
+     stops cascade (4 trigger in 2 rounds), the breaker halts ACME at 20 s; at 50 s "bargain
+     hunters" bid 4-7.5% down (absorbs the stops still pending at reopening; without them the
+     reopening re-crashed and re-halted at once); reopening auction at 80 s; the price recovers
+     to the whale's level and the iceberg refills.
+  4. Fat finger (404): at 10 s a 900,000-share FOK buy (rejected `FokUnfillable` by the Fenwick
+     check, no trades, no reservation left); at 15 s the human's 5,000 x ~1000 limit buy
+     (rejected `InsufficientCash`).
+  5. Cancel storm (505): two quote-war market makers on ACME waking every ~50 us (+ light
+     background): ~80,000 cancels per simulated second.
+  6. Free play (606): normal day; the human starts with 10,000,000 cash and 1,000 shares/symbol.
+- **Golden hashes** (event-log FNV-1a after `goldenNs`): 1 `0x6072e99e2848aa51` (45 s),
+  2 `0xaaea8b33b1f95b13` (60 s), 3 `0xa5deefc023d92898` (120 s), 4 `0x5b351eb0531d3a98` (25 s),
+  5 `0xc4df64c0438c5aaf` (3 s), 6 `0xe7485e6088903108` (30 s). Checked by hand to be identical at
+  -O0, with skip-list levels, flat levels and `ES_TRACE` (and by verify.sh for the three variants).
+- **Feature checks** per preset: every symbol's opening uncross at exactly 30 s with volume and no
+  trade before it; trades on all 6 symbols, all 5 bot kinds active, no halt, movers/leaderboard/
+  candles populated and range query == linear merge; halt in [20 s, 21 s), >= 3 stops triggered
+  between the whale and the halt, whale iceberg refills, reopening uncross at exactly halt + 60 s,
+  trading after it; both fat-finger rejects with their reasons; >= 20,000 ACME cancels in each of
+  the 3 simulated seconds; human balance, a human fill, human orders outlined on the ladder.
+
+### Simulation facade (for the WASM / UI phase)
+
+`engine/sim/simulation.hpp`. Plain C++20, no threads/files/clocks, so it compiles with
+Emscripten. Control: `load(id)`, `step()`, `run(simNs)`, `nextActionNs()`, `setTracing(bool)`,
+`lastTrace()`. Human: `placeHumanOrder(OrderRequest)`, `cancelHumanOrder(id)`, `humanAccount()`.
+Snapshots (all return copies): `book(sym, levels)`, `recentTrades(n, sym)`, `candles(sym, from,
+count)`, `rangeQuery(sym, fromBucket, toBucket)`, `movers(n)`, `leaderboard(n)`, `humanRank()`,
+`status(sym)`, `auction(sym, maxPoints)`, `depthAt(sym, seq, levels)`, `seqAtTime(ns)`, `stats()`,
+plus `exchange()`, `accounts()`, `bots()`, `symbols()`, `scenarioName()`.
+
+- Candles: 5 simulated-second buckets by default (`setCandleNs`, applies on the next load), one
+  `SegmentTree<Candle>` per symbol; `Candle.flags` marks halted buckets (filled in when the halt
+  ends) and buckets containing auction prints.
+- Movers: indexed max-heap on |change in bps| vs the reference price, updated per trade.
+- Leaderboard: order-statistic tree on P&L = mark-to-market equity - equity at the reference
+  prices; refreshed for all accounts after every action that traded (O(A log A), A ~ 40).
+- Time travel: `depthAt` answers from the persistent trees; positions older than the retained
+  history (memory guard) are rebuilt by replaying the command log (`fromReplay = true`).
+- Engine stats: counts, resting/stop orders, tree heights, time-travel size. Messages/s and
+  latency percentiles are left to the UI layer (they need a wall clock, which the engine must not read).
+- Tracing: with an `ES_TRACE` build, `setTracing(true)` records the `TraceRecord`s of each step /
+  human order into `lastTrace()` (cleared per action). Without `ES_TRACE` it stays empty.
+
+### Not done / left open
+
+- `docs/structures/<name>.md` walkthroughs for the phase-6 structures are not written (spec
+  section 7 asks for one per structure; scheduled with the gate-10 docs).
+- The memory guard's replay fallback is O(commands) per query (fine for a slider drag every few
+  hundred ms on demo-length runs; checkpoints would bound it).

@@ -27,9 +27,8 @@ cmake --build "$BUILD_DIR" -j
 step "Unit / oracle / golden / differential / exchange tests"
 "$BUILD_DIR/es_tests"
 
-step "Book differential tests with skip-list and flat-array price levels (test builds)"
-"$BUILD_DIR/es_tests_skiplist" differential
-"$BUILD_DIR/es_tests_flat" differential
+step "Engine variants: skip-list levels, flat-array levels, tracing on (differential + scenario hashes)"
+for v in skiplist flat trace; do echo "--- es_tests_$v"; "$BUILD_DIR/es_tests_$v" | grep -vF "[ OK ]"; done
 
 if [[ "${SKIP_WEB:-0}" != "1" ]]; then
   step "Web app shell (npm install + build)"
