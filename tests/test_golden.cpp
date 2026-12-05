@@ -96,3 +96,6 @@ void run_5_5() {
 TEST_CASE("golden 5.1 continuous matching [reference]") { run_5_1<ref::ReferenceBook>(); }
 TEST_CASE("golden 5.2 FOK reject [reference]") { run_5_2<ref::ReferenceBook>(); }
 TEST_CASE("golden 5.5 auction clears at 104 [reference]") { run_5_5<ref::ReferenceBook>(); }
+TEST_CASE("golden 5.1 continuous matching [engine]") { run_5_1<es::OrderBook>(); }
+TEST_CASE("golden 5.2 FOK reject [engine]") { run_5_2<es::OrderBook>(); }
+TEST_CASE("golden 5.5 auction clears at 104 [engine]") { run_5_5<es::OrderBook>(); }

@@ -22,6 +22,21 @@ Build log against SPEC.pdf section 7. A gate is green only when `./verify.sh` pa
 - **Web shell** is hand-written (package.json, vite.config.ts, tsconfig.json, index.html,
   src/main.tsx): React 19 + TypeScript + Vite 7. `SKIP_WEB=1 ./verify.sh` skips the npm step.
 
+## Invariant checking strategy
+
+`OrderBook::checkInvariants()` checks the section-8 book invariants in O(P + N): RB properties
+(root black, no red-red, equal black height, BST order, parent links, cached min/max), not crossed
+outside auctions, every level non-empty with `totalQty` = sum of visible qty, FIFO seq strictly
+increasing, Fenwick trees equal to a fresh O(P) rebuild from the book (visible and total), stop
+heap property + stored indices, hash-map size = resting + pending stops with every entry pointing
+at the live order, and no pool leaks. Because a full check per event is O(P + N), the 1M-event
+differential runs check the book every 1,000 events (events themselves are compared after
+*every* command), and separate 200k-event runs check everything after *every* event.
+
+**Note on commit history:** the OrderBook landed in the gate-2 commit already containing the
+Fenwick, stop-heap, iceberg and auction code paths (one file); they were only gated (oracle tests
+for Fenwick/heap, all-type differential) at gate 3, and the exchange-level auction/breaker at gate 5.
+
 ## Book semantics (implemented identically by `reference/` and `engine/book/`)
 
 These resolve points the spec leaves open. The differential test enforces that both books agree.
